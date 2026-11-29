@@ -74,7 +74,7 @@ The browser lab runs offline with no packages, accounts, or live data feeds. Its
 
 ### Explore or run the source
 
-Python 3.9+ for the native package; pip installs NumPy, SciPy, and Matplotlib. pytest is in the dev extra.
+BCLA 0.3.1 requires Python 3.11 or newer. Pip installs NumPy, SciPy, Matplotlib, and Pillow 13.0.0 or newer. pytest is in the dev extra.
 
 ```bash
 python -m pip install -e ".[dev]"
@@ -91,7 +91,7 @@ The detailed project guide below remains the source for installation, supported 
 
 # Battery Cycle‑Life Analyzer (bcla)
 
-[![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue)](https://python.org)
+[![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue)](https://python.org)
 [![Tests](https://github.com/mohammadrezwankhan/battery-cycle-life-analyzer/actions/workflows/tests.yml/badge.svg)](https://github.com/mohammadrezwankhan/battery-cycle-life-analyzer/actions/workflows/tests.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow)](https://github.com/mohammadrezwankhan/battery-cycle-life-analyzer/blob/main/LICENSE)
 [![Code style: black](https://img.shields.io/badge/code%20style-black-000000.svg)](https://github.com/psf/black)
@@ -135,10 +135,9 @@ while retaining an explicit bound at three times the largest observed cycle.
 
 ## Installation
 
-The package metadata allows Python 3.9 or newer. Matplotlib installs Pillow
-as a dependency. Python 3.9 and 3.10 are restricted to older Pillow releases
-that are affected by known advisories. Use Python 3.11 or newer to install
-Pillow 13.0.0 or newer. [Pillow Python support](https://pillow.readthedocs.io/en/stable/installation/python-support.html)
+BCLA 0.3.1 requires Python 3.11 or newer and declares Pillow 13.0.0 or newer
+as a direct dependency. On Python 3.9 and 3.10, an unpinned install can select
+the older BCLA 0.3.0 release. Upgrade Python before installing 0.3.1. [Pillow Python support](https://pillow.readthedocs.io/en/stable/installation/python-support.html)
 · [Pillow 13.0.0 security fixes](https://pillow.readthedocs.io/en/stable/releasenotes/13.0.0.html#security)
 
 Install the published package from [PyPI](https://pypi.org/project/battery-cycle-life-analyzer/):

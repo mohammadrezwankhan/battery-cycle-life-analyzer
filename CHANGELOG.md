@@ -8,7 +8,7 @@ All notable changes to this project are documented in this file.
 
 ### Package and plotting fixes
 
-- Require Pillow 13.0.0 or newer on Python 3.11 and later. Review the legacy Python 3.9 and 3.10 dependency policy before publication.
+- Require Python 3.11 or newer and Pillow 13.0.0 or newer for every installation.
 - Keep deeply degraded capacity observations and low custom end-of-life thresholds visible in capacity plots.
 
 ### Scientific hardening audit (2026-11-21)
