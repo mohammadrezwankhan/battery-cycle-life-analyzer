@@ -14,12 +14,12 @@ concurrency:
 
 jobs:
   test:
-    runs-on: ${{ matrix.python-version == '3.9' && 'ubuntu-24.04' || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.9", "3.10", "3.11", "3.12"]
+        python-version: ["3.11", "3.12"]
 
     steps:
       - name: Audit runner network activity
@@ -30,12 +30,6 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-
-      - name: Restore verified Python 3.9 tool-cache when missing
-        if: matrix.python-version == '3.9' && runner.os == 'Linux'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: bash scripts/bootstrap-python39.sh
 
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0

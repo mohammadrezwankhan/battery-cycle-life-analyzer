@@ -2,8 +2,8 @@
 
 | Layer | Declared source contract | Observed review / qualification |
 | --- | --- | --- |
-| Python runtime | ≥3.9; classifiers3.9–3.12 |3.12.14 locally; hosted matrix is separate evidence |
-| Scientific dependencies | NumPy ≥1.21, SciPy ≥1.7, Matplotlib ≥3.5 |2.3.5, 1.17.0, 3.10.8 respectively |
+| Python runtime | ≥3.11 (classifiers for 3.11 and 3.12) |3.12.14 locally; hosted matrix is separate evidence |
+| Scientific dependencies | NumPy ≥1.21, SciPy ≥1.7, Matplotlib ≥3.5, Pillow ≥13.0.0 |NumPy 2.3.5, SciPy 1.17.0, Matplotlib 3.10.8 |
 | Build | setuptools≥77.0.3, wheel | No fresh candidate wheel build/install by author |
 | Package dev extra | pytest |9.2.0 in external review environment |
 | Development group | Ruff 0.17.4, mypy 2.4.1, pytest 9.2.0, pytest-cov 7.1.0, Hypothesis 6.170.14, SciPy stubs 1.17.0.2 | Distinct from `.[dev]`; full quality installation/gates not inferred from pytest alone |

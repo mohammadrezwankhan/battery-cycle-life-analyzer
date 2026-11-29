@@ -6,7 +6,7 @@ The table describes the pinned YAML, not a list of checks known to be required b
 
 | Workflow | Trigger / scope | Jobs and declared caps |
 | --- | --- | --- |
-| `tests.yml` | All PRs; main pushes | Python 3.9–3.12 matrix, 20 min; 3.12 enables Oxford live tests and renders a preview; artifact 14 days |
+| `tests.yml` | All PRs; main pushes | Python 3.11 and 3.12 matrix, 20 min; 3.12 enables Oxford live tests and renders a preview; artifact 14 days |
 | `hardened-ci.yml` | PR, main push, merge group, manual, Monday 06:23 UTC | Five security modes: SAST 90 min, others 40 min; seven quality modes 60 min; artifacts 14 days |
 | `codeql.yml` | PR, main push, merge group, manual, Monday 07:47 UTC | Python and JavaScript/TypeScript analysis, 45 min; SARIF gate |
 | `no-codex-attribution.yml` | PR, merge group, main pushes and all tags | `human-authorship-policy`, 5 min; metadata/commit-message patterns |
