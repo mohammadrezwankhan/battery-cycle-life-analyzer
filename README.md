@@ -197,7 +197,7 @@ built-in synthetic LFP series instead of a file, omit `--csv`:
 python -m bcla --model all --bootstrap-samples 500
 ```
 
-The [interactive notebook](https://github.com/mohammadrezwankhan/battery-cycle-life-analyzer/blob/main/notebooks/demo.ipynb) walks through the Python API.
+The [interactive notebook](notebooks/demo.ipynb) walks through the Python API.
 For your own single-cell CSV/TSV file, replace the example path:
 
 ```bash
