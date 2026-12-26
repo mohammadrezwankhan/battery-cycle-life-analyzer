@@ -9,8 +9,8 @@ install:
   - python -m venv .venv
   - source .venv/bin/activate
   - python -m pip install --upgrade pip
-  - python -m pip install -e ".[dev]" pytest mypy ruff
+  - python -m pip install -e ".[dev]" pytest
 
 script:
   - python -m pytest -q
-  - python -m pytest -q .github/security/test_native_scanner.py
+  - python -m unittest discover -s .github/security -v
