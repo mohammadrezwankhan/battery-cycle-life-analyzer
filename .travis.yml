@@ -1,0 +1,16 @@
+language: python
+dist: noble
+python:
+  - "3.12"
+
+cache: pip
+
+install:
+  - python -m venv .venv
+  - source .venv/bin/activate
+  - python -m pip install --upgrade pip
+  - python -m pip install -e ".[dev]" pytest mypy ruff
+
+script:
+  - python -m pytest -q
+  - python -m pytest -q .github/security/test_native_scanner.py

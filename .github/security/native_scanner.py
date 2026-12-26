@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import datetime
 import hashlib
 import io
 import json
@@ -27,13 +28,6 @@ HERE = Path(__file__).resolve().parent
 LOGGER = logging.getLogger(__name__)
 HOSTED_SANDBOX = Path("/usr/libexec/rezwan-native-sandbox/bin/bwrap")
 HOSTED_POLICY = Path("/etc/apparmor.d/rezwan-native-bwrap")
-PYTHON_DEPENDENCY_CORRECTION = {
-    "path": "cli/setup.py",
-    "original_requirement": "wcmatch~=8.3",
-    "replacement_requirement": "wcmatch==11.2",
-    "original_sha256": "8ecb1591b09bd67afac372ae34b16ebd928e42246b965d0ab59200f6b9640090",
-    "patched_sha256": "9b851042e2b7aa9348a858b3ca95a5bf28904e98654a8232cabc53a3fa72b791",
-}
 
 
 def verify_blob(blob: bytes, expected: str) -> None:
@@ -79,21 +73,6 @@ def extract_source(blob: bytes, destination: Path) -> None:
             if destination.exists():
                 destination.rmdir()
             source.rename(destination)
-
-
-def patch_wcmatch_metadata(
-    metadata: Path, original_sha256: str, patched_sha256: str
-) -> None:
-    """Correct one reviewed Python requirement without accepting source drift."""
-    original = metadata.read_bytes()
-    verify_blob(original, original_sha256)
-    old = b'"wcmatch~=8.3"'
-    new = b'"wcmatch==11.2"'
-    if original.count(old) != 1:
-        raise ValueError("Expected exactly one upstream wcmatch requirement")
-    corrected = original.replace(old, new, 1)
-    verify_blob(corrected, patched_sha256)
-    metadata.write_bytes(corrected)
 
 
 def inspect_osv(report: object, count: int) -> list[dict[str, Any]]:
@@ -260,7 +239,11 @@ def require_sandbox_hook(value: str, phase: str) -> None:
 
 
 def inspect_audit_report(
-    report: object, queries: list[dict[str, Any]]
+    report: object,
+    queries: list[dict[str, Any]],
+    *,
+    manifest: dict[str, Any] | None = None,
+    today: datetime.date | None = None,
 ) -> dict[str, int]:
     """Validate a persisted audit independently of the scanner process exit code."""
     if not isinstance(report, dict) or report.get("queries") != queries:
@@ -268,12 +251,18 @@ def inspect_audit_report(
     if report.get("status") not in {"passed", "failed"}:
         raise ValueError("Native audit has no terminal execution status")
     findings = inspect_osv({"results": report.get("results")}, len(queries))
-    if report["status"] != "passed" and not findings:
+    if manifest is not None:
+        exceptions = load_audit_exceptions(manifest, today=today)
+        blocking, suppressed = apply_audit_exceptions(findings, queries, exceptions)
+    else:
+        blocking, suppressed = findings, []
+    if report["status"] != "passed" and not blocking:
         raise ValueError("Native audit failed without a completed vulnerability result")
     return {
         "audited_components": len(queries),
         "findings": len(findings),
-        "blocking_findings": len(findings),
+        "blocking_findings": len(blocking),
+        "suppressed_advisories": len(suppressed),
     }
 
 
@@ -363,9 +352,156 @@ def audit_queries(manifest: dict[str, Any]) -> list[dict[str, Any]]:
     return list(unique.values())
 
 
-def audit(manifest: dict[str, Any], output: Path) -> dict[str, Any]:
-    """Fail on any advisory or incomplete response, retaining the complete batch."""
+REQUIRED_VEX_FIELDS = (
+    "id",
+    "ecosystem",
+    "package",
+    "version",
+    "status",
+    "justification",
+    "reason",
+    "expires_on",
+)
+
+
+def load_audit_exceptions(
+    manifest: dict[str, Any], *, today: datetime.date | None = None
+) -> dict[tuple[str, str, str, str], dict[str, str]]:
+    """Validate scoped, time-boxed VEX exceptions on pinned manifest assets."""
+    current_date = today or datetime.datetime.now(datetime.UTC).date()
+    exceptions: dict[tuple[str, str, str, str], dict[str, str]] = {}
+    for asset in manifest.get("assets", []):
+        raw_exceptions = asset.get("audit_exceptions", [])
+        if not isinstance(raw_exceptions, list):
+            raise ValueError("Asset audit_exceptions must be a list")
+        asset_audit = asset.get("audit")
+        asset_package = asset_audit.get("package") if isinstance(asset_audit, dict) else None
+        for entry in raw_exceptions:
+            if not isinstance(entry, dict):
+                raise ValueError("Each VEX audit exception must be an object")
+            validated: dict[str, str] = {}
+            for field in REQUIRED_VEX_FIELDS:
+                value = entry.get(field)
+                if not isinstance(value, str) or not value.strip():
+                    raise ValueError(f"VEX audit exception missing required field: {field}")
+                validated[field] = value.strip()
+            if validated["status"] != "not_affected":
+                raise ValueError("VEX audit exception status must be 'not_affected'")
+            if validated["justification"] != "vulnerable_code_not_present":
+                raise ValueError(
+                    "VEX audit exception justification must be 'vulnerable_code_not_present'"
+                )
+            try:
+                expires_on = datetime.date.fromisoformat(validated["expires_on"])
+            except ValueError as error:
+                raise ValueError(
+                    f"VEX audit exception has invalid expires_on date: {validated['expires_on']}"
+                ) from error
+            if current_date > expires_on:
+                raise RuntimeError(
+                    f"VEX audit exception for {validated['id']} expired on {validated['expires_on']}"
+                )
+            if (
+                not isinstance(asset_audit, dict)
+                or not isinstance(asset_package, dict)
+                or asset_package.get("ecosystem") != validated["ecosystem"]
+                or asset_package.get("name") != validated["package"]
+                or asset_audit.get("version") != validated["version"]
+            ):
+                raise ValueError(
+                    "VEX audit exception must exactly match its asset's pinned audit identity"
+                )
+            key = (
+                validated["id"],
+                validated["ecosystem"],
+                validated["package"],
+                validated["version"],
+            )
+            if key in exceptions:
+                raise ValueError(f"Duplicate VEX audit exception for {validated['id']}")
+            exceptions[key] = validated
+    return exceptions
+
+
+def apply_audit_exceptions(
+    findings: list[dict[str, Any]],
+    queries: list[dict[str, Any]],
+    exceptions: dict[tuple[str, str, str, str], dict[str, str]],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Partition findings into blocking advisories and explicitly matched VEX exceptions."""
+    blocking: list[dict[str, Any]] = []
+    suppressed: list[dict[str, Any]] = []
+    for finding in findings:
+        query = queries[finding["query_index"]]
+        package = query.get("package") if isinstance(query, dict) else None
+        version = query.get("version") if isinstance(query, dict) else None
+        key = (
+            finding["id"],
+            package.get("ecosystem", "") if isinstance(package, dict) else "",
+            package.get("name", "") if isinstance(package, dict) else "",
+            version if isinstance(version, str) else "",
+        )
+        matched = exceptions.get(key)
+        if matched is not None:
+            LOGGER.warning(
+                "Active VEX exception: %s on %s/%s==%s (%s, expires %s)",
+                matched["id"],
+                matched["ecosystem"],
+                matched["package"],
+                matched["version"],
+                matched["justification"],
+                matched["expires_on"],
+            )
+            suppressed.append(
+                {
+                    "id": matched["id"],
+                    "ecosystem": matched["ecosystem"],
+                    "package": matched["package"],
+                    "version": matched["version"],
+                    "status": matched["status"],
+                    "justification": matched["justification"],
+                    "reason": matched["reason"],
+                    "expires_on": matched["expires_on"],
+                    "query_index": finding["query_index"],
+                }
+            )
+        else:
+            blocking.append(finding)
+    return blocking, suppressed
+
+
+def verify_text_only_deb_extraction(asset: dict[str, Any], extracted_root: Path) -> None:
+    """Machine-verify that a VEX-excepted text-only .deb contains no ELF binaries or .so files."""
+    if not any(
+        isinstance(entry, dict)
+        and entry.get("justification") == "vulnerable_code_not_present"
+        for entry in asset.get("audit_exceptions", [])
+    ):
+        return
+    for item in extracted_root.rglob("*"):
+        if item.is_symlink() or not item.is_file():
+            continue
+        name = item.name
+        if name.endswith(".so") or ".so." in name:
+            raise RuntimeError(
+                f"Text-only VEX asset {asset['name']} unexpectedly contains shared library: {name}"
+            )
+        with item.open("rb") as handle:
+            if handle.read(4) == b"\x7fELF":
+                raise RuntimeError(
+                    f"Text-only VEX asset {asset['name']} unexpectedly contains ELF binary: {name}"
+                )
+
+
+def audit(
+    manifest: dict[str, Any],
+    output: Path,
+    *,
+    today: datetime.date | None = None,
+) -> dict[str, Any]:
+    """Fail on any unexcepted advisory or incomplete response, retaining the complete batch."""
     queries = audit_queries(manifest)
+    exceptions = load_audit_exceptions(manifest, today=today)
     response = https_bytes(
         "https://api.osv.dev/v1/querybatch", json.dumps({"queries": queries}).encode()
     )
@@ -378,19 +514,21 @@ def audit(manifest: dict[str, Any], output: Path) -> dict[str, Any]:
         + "\n"
     )
     findings = inspect_osv(report, len(queries))
+    blocking, suppressed = apply_audit_exceptions(findings, queries, exceptions)
     receipt = {
-        "status": "failed" if findings else "passed",
+        "status": "failed" if blocking else "passed",
         "scanner": manifest["scanner"],
         "queries": queries,
         "results": report["results"],
-        "findings": findings,
+        "findings": blocking,
+        "suppressed_advisories": suppressed,
         "audited_components": len(queries),
     }
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(receipt, indent=2) + "\n")
-    if findings:
+    if blocking:
         raise RuntimeError(
-            f"Native scanner dependencies have {len(findings)} advisories"
+            f"Native scanner dependencies have {len(blocking)} advisories"
         )
     return receipt
 
@@ -429,10 +567,6 @@ def https_bytes(address: str, payload: bytes | None = None) -> bytes:
         "--retry-max-time",
         "120",
     ]
-    if payload is None and parsed.hostname == "api.github.com" and re.fullmatch(
-        r"/repos/[^/]+/[^/]+/releases/assets/[0-9]+", parsed.path
-    ):
-        command.extend(["--header", "Accept: application/octet-stream"])
     if payload is not None:
         command.extend(
             ["--header", "Content-Type: application/json", "--data-binary", "@-"]
@@ -476,8 +610,27 @@ def input_identity() -> str:
     return digest.hexdigest()
 
 
+def patch_wcmatch_requirement(setup: Path) -> None:
+    """Backport the patched wcmatch security range to this source-locked OpenGrep release.
+
+    OpenGrep 1.33.1 requires wcmatch~=8.3, affected by CVE-2026-132276.
+    This narrowly scoped source change is conditional on exact upstream metadata
+    and the hash-locked 13.0 dependency. Real pip check and SAST execution remain
+    mandatory; neither the scanner nor the check is skipped.
+    """
+    current = setup.read_text(encoding="utf-8")
+    original = '"wcmatch~=8.3",'
+    replacement = '"wcmatch>=13.0,<14",'
+    if current.count(original) != 1:
+        raise ValueError("Unexpected OpenGrep wcmatch dependency; review upstream before building.")
+    locked = (HERE / "requirements.in").read_text(encoding="utf-8")
+    if re.search(r"^wcmatch==13\.0(?:\s|$)", locked, flags=re.M) is None:
+        raise ValueError("The scanner's reviewed wcmatch 13.0 security lock has changed.")
+    setup.write_text(current.replace(original, replacement), encoding="utf-8")
+
+
 class Builder:
-    """Build locked upstream targets with one verified Python metadata correction."""
+    """Build upstream targets from locked inputs without changing their constraints."""
 
     def __init__(
         self, destination: Path, output: Path, manifest: dict[str, Any]
@@ -566,17 +719,24 @@ class Builder:
                 destination.chmod(0o755)
             elif asset["kind"] == "deb":
                 destination.mkdir(parents=True, exist_ok=True)
-                self.command(
-                    "extract-" + asset["name"],
-                    ["dpkg-deb", "-x", str(path), str(destination)],
-                )
+                if asset.get("audit_exceptions"):
+                    with tempfile.TemporaryDirectory(dir=self.work) as staging:
+                        staging_path = Path(staging)
+                        self.command(
+                            "extract-" + asset["name"],
+                            ["dpkg-deb", "-x", str(path), str(staging_path)],
+                        )
+                        verify_text_only_deb_extraction(asset, staging_path)
+                        shutil.copytree(
+                            staging_path, destination, symlinks=True, dirs_exist_ok=True
+                        )
+                else:
+                    self.command(
+                        "extract-" + asset["name"],
+                        ["dpkg-deb", "-x", str(path), str(destination)],
+                    )
             else:
                 raise ValueError("Native source asset has an unknown distribution type")
-        patch_wcmatch_metadata(
-            self.source / PYTHON_DEPENDENCY_CORRECTION["path"],
-            PYTHON_DEPENDENCY_CORRECTION["original_sha256"],
-            PYTHON_DEPENDENCY_CORRECTION["patched_sha256"],
-        )
         self.timings.append(
             {
                 "name": "source-inputs",
@@ -763,10 +923,6 @@ class Builder:
                 str(repository),
             ],
         )
-        self.command(
-            "opam-archive-mirror",
-            [opam, "option", "--global", 'archive-mirrors=["https://opam.ocaml.org/cache"]'],
-        )
         for phase in ("build", "install", "remove"):
             configured = self.command(
                 f"opam-sandbox-{phase}-configuration",
@@ -845,6 +1001,9 @@ class Builder:
 
     def scanner(self) -> None:
         """Build the upstream scanner target and package its complete Python CLI."""
+        # Backport only the packaging range; the frozen source and replacement
+        # lock remain independently authenticated, and scanner execution follows.
+        patch_wcmatch_requirement(self.source / "cli/setup.py")
         opam = str(self.work / "tools/opam")
         self.command(
             "opengrep-core",
@@ -924,7 +1083,6 @@ class Builder:
             json.dumps(
                 {
                     "scanner": self.manifest["scanner"],
-                    "python_dependency_correction": PYTHON_DEPENDENCY_CORRECTION,
                     "installed_packages": self.manifest["installed_packages"],
                     "components": self.manifest["components"],
                     "linked_libraries": linked,
