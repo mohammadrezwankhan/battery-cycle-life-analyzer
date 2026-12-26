@@ -15,19 +15,23 @@ from scipy.optimize import brentq, curve_fit
 # ── Models (curve_fit convention: x first, then parameters) ──────────────
 
 
-def _linear(cycle: np.ndarray, q0: float, k: float) -> np.ndarray:
+def _linear(cycle: NDArray[np.float64], q0: float, k: float) -> NDArray[np.float64]:
     """Q(cycle) = Q0 - k * cycle   (k > 0 → capacity fade)"""
-    return q0 - k * cycle
+    return np.asarray(q0 - k * cycle, dtype=np.float64)
 
 
-def _power_law(cycle: np.ndarray, q0: float, alpha: float, beta: float) -> np.ndarray:
+def _power_law(
+    cycle: NDArray[np.float64], q0: float, alpha: float, beta: float
+) -> NDArray[np.float64]:
     """Q(cycle) = Q0 - α * cycle^β  (β near 0.5 → diffusion-limited)"""
-    return q0 - alpha * cycle**beta
+    return np.asarray(q0 - alpha * cycle**beta, dtype=np.float64)
 
 
-def _logarithmic(cycle: np.ndarray, q0: float, a: float, b: float) -> np.ndarray:
+def _logarithmic(
+    cycle: NDArray[np.float64], q0: float, a: float, b: float
+) -> NDArray[np.float64]:
     """Q(cycle) = Q0 - a * ln(1 + b * cycle)"""
-    return q0 - a * np.log1p(b * cycle)
+    return np.asarray(q0 - a * np.log1p(b * cycle), dtype=np.float64)
 
 
 # Each entry: (callable, parameter_names, bounds_lower_upper)
@@ -322,7 +326,7 @@ def fit_capacity_fade(
         elif np.isclose(value, upper, rtol=1e-6, atol=1e-8):
             active_bounds.append(f"{name} (upper)")
 
-    params = dict(zip(pnames, popt))
+    params = {name: float(value) for name, value in zip(pnames, popt)}
     return FitResult(
         model_name=model,
         params=params,

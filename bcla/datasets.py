@@ -189,7 +189,9 @@ def equivalent_full_cycles(
         raise ValueError("EFC integration produced non-finite values")
 
     interval_index = np.searchsorted(time, query, side="right") - 1
-    result = cumulative_efc[interval_index].astype(float, copy=True)
+    result: NDArray[np.float64] = np.asarray(
+        cumulative_efc[interval_index], dtype=np.float64
+    ).copy()
     partial = interval_index < time.size - 1
     if np.any(partial):
         idx = interval_index[partial]
