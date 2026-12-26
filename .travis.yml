@@ -13,3 +13,4 @@ install:
 
 script:
   - python -m pytest -q
+  - python -m unittest discover -s .github/security -v
